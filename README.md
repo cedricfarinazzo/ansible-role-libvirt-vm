@@ -419,7 +419,7 @@ disk_iotune:
 
 QEMU applies the limits above the host's block layers, so they hold on any backend (LVM, LUKS, DRBD, a file) and with iothreads. They slow the guest's disk, not its page cache: a guest with free memory still writes fast until it has to flush.
 
-As for any XML change, a running VM keeps its old limits until its next start. `virsh blkdeviotune <vm> <target>` prints the limits in force; with `--live --write-bytes-sec <bytes>` it changes them at once, until the VM stops.
+As for any XML change, a running VM keeps its old limits until its next start. `virsh blkdeviotune <vm> <target>` prints the limits in force. To change them at once, until the VM stops, give the limit and both its burst values (in bytes, `0` for none): `virsh blkdeviotune <vm> <target> --live --write-bytes-sec 20971520 --write-bytes-sec-max 41943040 --write-bytes-sec-max-length 15`.
 
 ### Host devices
 
