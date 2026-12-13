@@ -50,6 +50,10 @@ provisioner:
               - file: /srv/vd-test.qcow2
                 format: qcow2
                 target: vda
+                iotune:
+                  write_bytes_sec: 2M
+                  write_bytes_sec_max: 4M
+                  write_bytes_sec_max_length: 2
 verifier:
   name: ansible
 scenario:

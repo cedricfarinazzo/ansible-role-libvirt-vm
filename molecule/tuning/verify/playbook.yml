@@ -1,5 +1,5 @@
 ---
-# Each VM's iothreads, each disk's iothread and the balloon attributes, by XPath; no domain defined.
+# Each VM's iothreads, each disk's iothread and I/O limits, and the balloon attributes, by XPath; no domain defined.
 - name: Verify
   hosts: vmhosts
   gather_facts: false
@@ -33,6 +33,34 @@
             value: "on"
           - xpath: "string(/domain/devices/memballoon/@autodeflate)"
             value: "on"
+          - xpath: "string(/domain/devices/disk[1]/iotune/write_bytes_sec)"
+            value: "20971520"
+          - xpath: "string(/domain/devices/disk[1]/iotune/write_bytes_sec_max)"
+            value: "41943040"
+          - xpath: "string(/domain/devices/disk[1]/iotune/write_bytes_sec_max_length)"
+            value: "15"
+          - xpath: "count(/domain/devices/disk[1]/iotune/*)"
+            value: "3"
+          - xpath: "string(/domain/devices/disk[2]/iotune/total_iops_sec)"
+            value: "500"
+          - xpath: "string(/domain/devices/disk[2]/iotune/size_iops_sec)"
+            value: "4096"
+          - xpath: "string(/domain/devices/disk[2]/iotune/read_bytes_sec)"
+            value: "1000000"
+          - xpath: "string(/domain/devices/disk[2]/iotune/group_name)"
+            value: "slow"
+          - xpath: "count(/domain/devices/disk[2]/iotune/*)"
+            value: "4"
+          - xpath: "string(/domain/devices/disk[3]/iotune/write_bytes_sec)"
+            value: "20971520"
+          - xpath: "string(/domain/devices/disk[3]/iotune/write_bytes_sec_max)"
+            value: "41943040"
+          - xpath: "string(/domain/devices/disk[3]/iotune/write_bytes_sec_max_length)"
+            value: "15"
+          - xpath: "count(/domain/devices/disk[3]/iotune/*)"
+            value: "3"
+          - xpath: "count(/domain/devices/disk[4]/iotune)"
+            value: "0"
 
     - name: Vm2 turned off, no iothreads, no balloon attribute
       ansible.builtin.include_tasks: ../../shared/xpath.yml
@@ -45,6 +73,8 @@
             value: "0"
           - xpath: "count(/domain/devices/memballoon/@*)"
             value: "1"
+          - xpath: "count(/domain/devices/disk/iotune)"
+            value: "0"
 
     - name: Vm3, the defaults
       ansible.builtin.include_tasks: ../../shared/xpath.yml
@@ -58,6 +88,16 @@
           - xpath: "string(/domain/devices/memballoon/@freePageReporting)"
             value: "on"
           - xpath: "count(/domain/devices/memballoon/@autodeflate)"
+            value: "0"
+          - xpath: "string(/domain/devices/disk[1]/iotune/write_bytes_sec)"
+            value: "20971520"
+          - xpath: "string(/domain/devices/disk[1]/iotune/write_bytes_sec_max)"
+            value: "41943040"
+          - xpath: "string(/domain/devices/disk[1]/iotune/write_bytes_sec_max_length)"
+            value: "15"
+          - xpath: "count(/domain/devices/disk[1]/iotune/*)"
+            value: "3"
+          - xpath: "count(/domain/devices/disk[2]/iotune)"
             value: "0"
 
     - name: No domain is defined

@@ -155,6 +155,62 @@
     __libvirt_vm_disk: "{{ __libvirt_vm_disk_defaults | combine(__libvirt_vm_item.disk if __libvirt_vm_item.disk is mapping else {}) }}"
     __libvirt_vm_src: "{{ __libvirt_vm_disk.backing_file | default(__libvirt_vm_disk.image | default(none)) }}"
 
+# libvirt and QEMU refuse these only when the VM starts: caught here, before the file is written
+- name: Each disk I/O limit is valid
+  ansible.builtin.assert:
+    that:
+      - __libvirt_vm_t is mapping
+      - __libvirt_vm_t.keys() | difference(__libvirt_vm_iotune_keys) | length == 0
+      - __libvirt_vm_bad | length == 0
+      - __libvirt_vm_t.group_name is not defined or (__libvirt_vm_t.group_name is string and __libvirt_vm_t.group_name is match(__libvirt_vm_name_re))
+    fail_msg: >-
+      libvirt_vm_vms {{ __libvirt_vm_item.vm }} {{ 'disk ' ~ __libvirt_vm_item.target ~ ' iotune' if __libvirt_vm_item.target else 'disk_iotune' }}:
+      {{ __libvirt_vm_t | to_json }} {{ __libvirt_vm_bad | join(', ') }}: *_bytes_sec and size_iops_sec take bytes or a size ({{ __libvirt_vm_size_re }}),
+      *_iops_sec an integer from 1, each up to 10^15; a *_max needs its limit and is not under it, a *_max_length (1-86400 seconds) needs
+      its *_max; total_* excludes read_* and write_* of the same unit; size_iops_sec needs an iops limit, group_name
+      ({{ __libvirt_vm_name_re }}) a limit; known keys: {{ __libvirt_vm_iotune_keys | join(', ') }}
+    quiet: true
+  loop: "{{ __libvirt_vm_iotunes }}"
+  loop_control:
+    loop_var: __libvirt_vm_item
+    label: "{{ __libvirt_vm_item.vm }} {{ __libvirt_vm_item.target }}"
+  vars:
+    __libvirt_vm_t: "{{ __libvirt_vm_item.iotune }}"
+    # The faulty keys
+    __libvirt_vm_bad: >-
+      {% set bad = [] %}{% set t = __libvirt_vm_t if __libvirt_vm_t is mapping else {} %}{% set num = {} %}{%
+      for k, x in t.items() if k in __libvirt_vm_iotune_keys and k != 'group_name' %}{%
+        set sized = 'bytes_sec' in k and not k.endswith('_length') or k == 'size_iops_sec' %}{%
+        if (x is integer and x is not boolean) or (sized and x is string and x is match(__libvirt_vm_size_re)) %}{%
+          set _ = num.update({k: x | string | human_to_bytes}) %}{% endif %}{%
+        if not 1 <= num[k] | default(0) <= (86400 if k.endswith('_length') else 10 ** 15) %}{% set _ = bad.append(k) %}{% endif %}{%
+      endfor %}{%
+      for k in __libvirt_vm_iotune_limits %}{%
+        if k ~ '_max' in t and (k not in t or num[k ~ '_max'] | default(0) < num[k] | default(0)) %}{% set _ = bad.append(k ~ '_max') %}{% endif %}{%
+        if k ~ '_max_length' in t and k ~ '_max' not in t %}{% set _ = bad.append(k ~ '_max_length') %}{% endif %}{%
+        if not k.startswith('total') and k in t and k | regex_replace('^[a-z]+', 'total') in t %}{% set _ = bad.append(k) %}{% endif %}{%
+      endfor %}{%
+      if 'size_iops_sec' in t and t.keys() | select('search', '_iops_sec\\Z') | reject('equalto', 'size_iops_sec') | list | length == 0 %}{%
+        set _ = bad.append('size_iops_sec') %}{% endif %}{%
+      if 'group_name' in t and t.keys() | intersect(__libvirt_vm_iotune_limits) | length == 0 %}{% set _ = bad.append('group_name') %}{%
+      endif %}{{ bad | unique }}
+
+# One throttle group has one set of limits: with two, the last disk attached silently wins
+- name: Disks of one throttle group have the same limits
+  ansible.builtin.assert:
+    that: __libvirt_vm_groups | unique | length == __libvirt_vm_groups | map(attribute='group_name') | unique | length
+    fail_msg: "libvirt_vm_vms {{ __libvirt_vm_item.name }}: disks sharing an iotune group_name must have the same limits: {{ __libvirt_vm_groups | unique | to_json }}"
+    quiet: true
+  no_log: "{{ __libvirt_vm_secret }}"
+  loop: "{{ libvirt_vm_vms }}"
+  loop_control:
+    loop_var: __libvirt_vm_item
+    label: "{{ __libvirt_vm_item.name }}"
+  vars:
+    __libvirt_vm_groups: >-
+      {{ __libvirt_vm_iotunes | selectattr('vm', 'equalto', __libvirt_vm_item.name) | map(attribute='iotune')
+         | selectattr('group_name', 'defined') | list }}
+
 # A block device is never created or resized; its image is written raw, only once: no size, no qcow2 overlay, no cdrom
 - name: Each block-device disk is valid
   ansible.builtin.assert:

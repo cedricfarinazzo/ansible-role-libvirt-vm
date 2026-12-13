@@ -60,6 +60,15 @@
 {%   if d.readonly or d.device == 'cdrom' %}
       <readonly/>
 {%   endif %}
+{#   The disk's own limits, else the VM's; a size (20M) becomes bytes. {} renders none #}
+{%   set tune = d.iotune if d.iotune is not none else (__libvirt_vm_vm.disk_iotune if d.device == 'disk' else {}) %}
+{%   if tune | length > 0 %}
+      <iotune>
+{%     for key in __libvirt_vm_iotune_keys if key in tune %}
+        <{{ key }}>{{ tune[key] if key == 'group_name' else tune[key] | string | human_to_bytes }}</{{ key }}>
+{%     endfor %}
+      </iotune>
+{%   endif %}
     </disk>
 {% endfor %}
 {% if __libvirt_vm_vm.cloud_init.enabled %}

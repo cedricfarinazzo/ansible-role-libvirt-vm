@@ -185,6 +185,16 @@ Every key below was added in 1.3.0; at its default it renders nothing new.
       iothread: null        # 1 to the VM's iothreads, virtio disks only; null: iothread 1 when the VM has iothreads
 ```
 
+Every key below was added in 1.5.0; at its default it renders nothing new.
+
+```yaml
+  disk_iotune: {}           # I/O limits of every disk but a cdrom, see Disk I/O limits
+  disks:
+    - dev: /dev/vg0/web
+      target: vda
+      iotune: null          # this disk's own limits, instead of disk_iotune; {}: none
+```
+
 The boot order is the ordered `boot` list (`<os><boot dev=.../>`); the role does not use per-device `<boot order=>`, which libvirt refuses next to it.
 
 ### Role Variables
@@ -245,6 +255,7 @@ Every value is checked before any change; a bad one fails the run naming the inp
 | `iothreads` | `0` | integer, 0-64 | IOThreads for the disks (`<iothreads>`). With 1 or more, each virtio disk runs its I/O on iothread 1 unless its own `iothread` names another, off QEMU's main loop. `0`: none, every disk on the main loop. |
 | `balloon_free_page_reporting` | `false` | boolean | `true`: `freePageReporting='on'` on the virtio balloon: the guest reports freed pages and the host reclaims them, so the QEMU process's RSS follows the guest's use instead of its peak. Needs a guest kernel 5.7 or later. Size a host for the full `memory_mib` anyway: a guest may use it all again. Pointless with a PCI `hostdevs` entry (VFIO pins all guest memory). |
 | `balloon_autodeflate` | `false` | boolean | `true`: `autodeflate='on'`: the balloon gives memory back to the guest before its OOM killer runs. |
+| `disk_iotune` | `{}` | mapping, see Disk I/O limits | I/O limits given to each disk that has no `iotune` of its own, never to a cdrom. Each disk has the whole budget, unless a `group_name` shares it. `{}`: no limit. |
 | `hostdevs` | `[]` | list of mappings, see below | PCI and USB devices of the host given to the guest. |
 | `cloud_init` | `{enabled: false}` | mapping, see below | A NoCloud seed ISO attached as a read-only cdrom. |
 | `xml_template` | `null` | relative path ending `.j2` | Your own template instead of `domain.xml.j2`, given the same variables. The role's validation still runs on its inputs, not on your template. |
@@ -266,6 +277,7 @@ A disk has exactly one of `dev` and `file`, and a `target`.
 | `cache` | `none` | `none`, `default`, `writeback`, `writethrough`, `directsync`, `unsafe` | `none`: bypass the host page cache; the right choice for replicated storage (DRBD) and for live migration. `writeback`: fast, data in the host cache is lost on a host crash. `writethrough`: reads cached, writes synced. `directsync`: no cache and every write synced, slowest. `unsafe`: ignores flushes, only for throwaway VMs. `default`: QEMU's own default. |
 | `io` | `null` | `native`, `threads`, `io_uring` | The asynchronous I/O mode. `null`: libvirt's choice. `native`: Linux AIO, with `cache: none` on block devices. `threads`: portable, works with cached files. `io_uring`: lowest overhead on a recent kernel. |
 | `iothread` | `null` | integer, 1 to the VM's `iothreads` | The iothread of a virtio disk. `null`: iothread 1 when the VM has `iothreads`, none otherwise. Refused on another bus. |
+| `iotune` | `null` | mapping, see Disk I/O limits | This disk's I/O limits, instead of the VM's `disk_iotune` (not merged with it). `null`: the VM's. `{}`: none. |
 | `discard` | `unmap` | `unmap`, `ignore` | `unmap`: the guest's TRIM frees blocks on thin volumes and sparse files. `ignore`: never frees. Not rendered for a cdrom. |
 | `device` | `disk` | `disk`, `cdrom` | `cdrom` is always read-only and cannot be created by the role. |
 | `readonly` | `false` | boolean | `true`: the guest cannot write; use it for a shared image. |
@@ -384,6 +396,30 @@ graphics:
 The single mapping renders exactly what 1.1.0 rendered: no SPICE channel. Use a list of one entry to get it.
 
 When any VM (or `libvirt_vm_defaults`) has a graphics password (in a mapping or a list entry) or a `cloud_init` key, every task whose loop item holds a VM runs `no_log`, so `-v` and `--diff` print neither the secret nor the files. A validation failure then reads `censored`: find the bad input by running without the secrets, or with `no_log` off in a private run.
+
+### Disk I/O limits
+
+A VM that writes as fast as it can may fill the host disk's queue, and every other VM on that disk waits. `iotune` limits one disk, `disk_iotune` every disk of the VM; both take libvirt's own `<iotune>` names:
+
+```yaml
+disk_iotune:
+  write_bytes_sec: 20M              # 20 MiB/s sustained
+  write_bytes_sec_max: 40M          # up to 40 MiB/s ...
+  write_bytes_sec_max_length: 15    # ... for 15 s, then back to the sustained limit until the burst is earned again
+```
+
+| Key | Allowed | What it does |
+|-----|---------|--------------|
+| `total_bytes_sec`, `read_bytes_sec`, `write_bytes_sec` | bytes, or a size with `K`, `M`, `G`, `T` (powers of 1024) | The sustained throughput. `total_*` counts reads and writes together and excludes the other two. |
+| `total_iops_sec`, `read_iops_sec`, `write_iops_sec` | integer | The sustained number of requests per second. `total_*` excludes the other two; bytes and iops limits combine. |
+| any of them with `_max` | as its limit, not under it | The rate allowed in a burst. Needs its limit. |
+| any of them with `_max_length` | 1-86400 | How many seconds a burst may last at `_max`. Needs its `_max`; QEMU takes 1 s when unset. |
+| `size_iops_sec` | bytes or a size | A request above this size counts as several. Needs an iops limit. |
+| `group_name` | `[A-Za-z0-9][A-Za-z0-9_.-]`, up to 63 characters | Disks of the VM with the same name share one budget; their limits must be the same. |
+
+QEMU applies the limits above the host's block layers, so they hold on any backend (LVM, LUKS, DRBD, a file) and with iothreads. They slow the guest's disk, not its page cache: a guest with free memory still writes fast until it has to flush.
+
+As for any XML change, a running VM keeps its old limits until its next start. `virsh blkdeviotune <vm> <target>` prints the limits in force. To change them at once, until the VM stops, give the limit and both its burst values (in bytes, `0` for none): `virsh blkdeviotune <vm> <target> --live --write-bytes-sec 20971520 --write-bytes-sec-max 41943040 --write-bytes-sec-max-length 15`.
 
 ### Host devices
 
@@ -568,8 +604,9 @@ tests/validate.test.sh                   # the input checks
 | `hostdevs` | PCI by host address with a guest address and alias, unmanaged PCI, USB by vendor and product: each attribute exact (XPath) |
 | `graphics` | `none` (no graphics, no video), VNC on an address, SPICE on a fixed port with a password from a variable, the 1.0.0 `vnc_listen` still honoured; a list of VNC and SPICE renders both in order with one video and the SPICE channel, a list of one `none` nothing, a list entry without a type VNC; a changed password rewrites the files and appears nowhere at `-vvv --diff`, nor a password held only in a list |
 | `boot` | The boot list order kept in the XML (a template that reorders it fails the verify: mutation proven), boot menu, BIOS serial, fixed and deterministic UUIDs, clock, emulator, rng, console log file and its `0750` directory |
+| `tuning` | IOThreads per disk, balloon options and disk I/O limits from the defaults, the VM and the disk, and turned off again (XPath) |
 | `autostart` | `libvirt_vm_pacemaker: false`: a VM defined, autostarted and running under TCG, one defined with autostart off, one only rendered; autostart turned off on a rerun; all absent: stopped and undefined |
-| `virtualdomain` | A single-node Pacemaker in the container: no domain before Pacemaker; `ocf:heartbeat:VirtualDomain` with the rendered `config` starts the VM under TCG (`crm_mon -1`: Started), transient, VNC on `127.0.0.1` only, the guest agent channel in the running domain; after a stop the file is still there |
+| `virtualdomain` | A single-node Pacemaker in the container: no domain before Pacemaker; `ocf:heartbeat:VirtualDomain` with the rendered `config` starts the VM under TCG (`crm_mon -1`: Started), transient, VNC on `127.0.0.1` only, the guest agent channel in the running domain; `virsh blkdeviotune` reads back the disk limits from QEMU; after a stop the file is still there |
 
 Every scenario but `autostart` lists `virsh list --all` and fails on any domain. `tests/validate.test.sh` feeds a good and several bad inputs (trailing and embedded newlines included) for every option.
 

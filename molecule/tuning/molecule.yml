@@ -4,7 +4,7 @@ dependency:
   command: sh -c 'ansible-galaxy collection install -r "$MOLECULE_SCENARIO_DIRECTORY/../shared/collections.yml"'
 driver:
   name: docker
-# IOThreads and the balloon: set per VM, from libvirt_vm_defaults, and turned off again by a VM
+# IOThreads, the balloon and the disk I/O limits: set per VM, from libvirt_vm_defaults, and turned off again by a VM
 platforms:
   - name: libvirt-vm-tuning-${MOLECULE_DISTRO:-debian13}
     hostname: vmhost
@@ -31,6 +31,10 @@ provisioner:
         libvirt_vm_defaults:
           iothreads: 1
           balloon_free_page_reporting: true
+          disk_iotune:
+            write_bytes_sec: 20M
+            write_bytes_sec_max: 40M
+            write_bytes_sec_max_length: 15
         libvirt_vm_vms:
           # Two iothreads: vda on the first by default, vdb on the second, sda (SATA) and the cdrom on none
           - name: vm1
@@ -43,6 +47,12 @@ provisioner:
               - dev: /dev/vg0/vm1-data
                 target: vdb
                 iothread: 2
+                # Its own limits instead of the VM's
+                iotune:
+                  total_iops_sec: 500
+                  size_iops_sec: 4K
+                  read_bytes_sec: 1000000
+                  group_name: slow
               - file: /srv/vm1/legacy.raw
                 target: sda
                 bus: sata
@@ -54,6 +64,7 @@ provisioner:
           - name: vm2
             iothreads: 0
             balloon_free_page_reporting: false
+            disk_iotune: {}
             disks:
               - dev: /dev/vg0/vm2-root
                 target: vda
@@ -62,6 +73,10 @@ provisioner:
             disks:
               - dev: /dev/vg0/vm3-root
                 target: vda
+              # Out of the VM's limits
+              - dev: /dev/vg0/vm3-data
+                target: vdb
+                iotune: {}
 verifier:
   name: ansible
 scenario:
