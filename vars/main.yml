@@ -57,6 +57,8 @@ __libvirt_vm_base:
   # memballoon freePageReporting (the guest hands freed pages back to the host) and autodeflate (on guest OOM)
   balloon_free_page_reporting: false
   balloon_autodeflate: false
+  # The I/O limits (<iotune>) of each disk that sets none of its own, each disk its own budget; {} renders none
+  disk_iotune: {}
 
 # Allowed keys per object: anything else fails validation, a typo never renders silently
 __libvirt_vm_vm_keys:
@@ -96,6 +98,7 @@ __libvirt_vm_vm_keys:
   - iothreads
   - balloon_free_page_reporting
   - balloon_autodeflate
+  - disk_iotune
 __libvirt_vm_disk_keys:
   - dev
   - file
@@ -113,6 +116,7 @@ __libvirt_vm_disk_keys:
   - checksum
   - image
   - iothread
+  - iotune
 __libvirt_vm_disk_defaults:
   format: raw
   bus: virtio
@@ -122,6 +126,10 @@ __libvirt_vm_disk_defaults:
   readonly: false
   io: null
   iothread: null
+  iotune: null
+# libvirt's own <iotune> names: {total,read,write}_{bytes,iops}_sec, each with _max and _max_length; then two alone
+__libvirt_vm_iotune_limits: "{{ ['total', 'read', 'write'] | product(['bytes', 'iops']) | map('join', '_') | map('regex_replace', '$', '_sec') | list }}"
+__libvirt_vm_iotune_keys: "{{ __libvirt_vm_iotune_limits | product(['', '_max', '_max_length']) | map('join') | list + ['size_iops_sec', 'group_name'] }}"
 __libvirt_vm_interface_keys:
   - type
   - bridge
@@ -322,6 +330,12 @@ __libvirt_vm_secret: >-
   if v is mapping and (('graphics' in v and ([v.graphics] if v.graphics is mapping else v.graphics if v.graphics is sequence and v.graphics is not string
   else []) | select('mapping') | selectattr('password', 'defined') | list | length > 0) or 'cloud_init' in v) %}{%
   set _ = found.append(1) %}{% endif %}{% endfor %}{{ found | length > 0 }}
+# Every limits mapping given, as {vm, target, iotune}: each VM's disk_iotune (target empty), then each disk's own iotune
+__libvirt_vm_iotunes: >-
+  {% set out = [] %}{% for vm in libvirt_vm_vms %}{% set v = __libvirt_vm_base | combine(libvirt_vm_defaults) | combine(vm) %}{%
+  set _ = out.append({'vm': vm.name, 'target': '', 'iotune': v.disk_iotune}) %}{%
+  for d in v.disks if d.iotune | default(none) is not none %}{%
+  set _ = out.append({'vm': vm.name, 'target': d.target, 'iotune': d.iotune}) %}{% endfor %}{% endfor %}{{ out }}
 # Each graphics mapping of each VM, as {name, g}: a single mapping or each mapping of a list
 __libvirt_vm_graphics_entries: >-
   {% set out = [] %}{% for vm in libvirt_vm_vms %}{% set g = (__libvirt_vm_base | combine(libvirt_vm_defaults) | combine(vm)).graphics %}{%

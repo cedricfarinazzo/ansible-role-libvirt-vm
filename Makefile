@@ -25,7 +25,7 @@ help:
 	@echo "  molecule-test-hostdevs     - PCI and USB host devices"
 	@echo "  molecule-test-graphics     - None, VNC and SPICE, a password never logged"
 	@echo "  molecule-test-boot         - Boot order kept, boot menu, UUIDs, clock, emulator, rng, console log"
-	@echo "  molecule-test-tuning       - IOThreads per disk, balloon free page reporting and autodeflate"
+	@echo "  molecule-test-tuning       - IOThreads and I/O limits per disk, balloon free page reporting and autodeflate"
 	@echo "  molecule-test-autostart    - Without Pacemaker: define, autostart, start, undefine"
 	@echo "  lint                       - Run ansible-lint"
 	@echo ""

@@ -71,6 +71,20 @@
           - molecule_live.stdout is search("<memballoon model='virtio' [^>]*freePageReporting='on'")
         fail_msg: "{{ molecule_live.stdout_lines | select('search', 'iothread|memballoon|<driver') | list }}"
 
+    - name: Read the running disk's I/O limits
+      ansible.builtin.command: virsh -c qemu:///system blkdeviotune vd-test vda
+      register: molecule_iotune
+      changed_when: false
+
+    - name: QEMU runs with the limits of the file
+      ansible.builtin.assert:
+        that:
+          - molecule_iotune.stdout is search('write_bytes_sec\s*:\s*2097152\n')
+          - molecule_iotune.stdout is search('write_bytes_sec_max\s*:\s*4194304\n')
+          - molecule_iotune.stdout is search('write_bytes_sec_max_length\s*:\s*2\n')
+          - molecule_iotune.stdout is search('read_bytes_sec\s*:\s*0\n')
+        fail_msg: "{{ molecule_iotune.stdout_lines }}"
+
     - name: Read the domain's persistence
       ansible.builtin.command: virsh -c qemu:///system dominfo vd-test
       register: molecule_info
